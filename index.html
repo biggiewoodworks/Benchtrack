@@ -24,6 +24,7 @@ select,input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 input[type=color]{padding:2px;height:38px}
 button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 11px}
 button.p{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button:disabled{opacity:.5;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .chip{padding:5px 9px;font-size:13px;border-radius:14px;width:auto}
@@ -57,6 +58,12 @@ td input{width:90px;padding:4px 6px}
   </div>
  </div>
  <div>
+  <div class="card" style="margin-bottom:14px">
+   <h2>AI assistant</h2>
+   <div class="row"><input id="ai" placeholder="e.g. remove the back legs and add a glass top" style="flex:1" aria-label="Tell the assistant what to change"><button class="p" id="go">Ask</button></div>
+   <div class="row"><button id="ag">Add glass panel</button><button id="as">Add sponge block</button><button id="undo">Undo</button></div>
+   <p class="note" id="ast">Tell it what to delete, or what glass or sponge to add. Set the price of new pieces in the cut list.</p>
+  </div>
   <div class="card">
    <div class="row"><label style="flex:1">Start from<select id="preset"><option value="table">Dining table</option><option value="shelf">Bookshelf</option><option value="stool">Round stool</option><option value="bed">Queen bed frame</option><option value="chair">Chair</option><option value="sofa">Sofa</option><option value="bench">Bench</option><option value="blank">Blank</option></select></label></div>
    <h2>Measurements</h2>
@@ -91,9 +98,10 @@ const SH={
 };
 const FACES=[['Top',1,1],['Bottom',1,-1],['Right side',0,1],['Left side',0,-1],['Front',2,1],['Back',2,-1]];
 const JOINTS=['Glue','Screws','Dowels','Mortise and tenon','Nails','Bolts'];
+const MATS=['wood','glass','sponge'],GLASS='#9fd3e6',SPONGE='#f2d04b';
 $('newshape').innerHTML=Object.keys(SH).map(s=>`<option>${s}</option>`).join('');
 let uid=1,parts=[],sel=0,meshes=[],U=1;const UN={1:'in',2.54:'cm',25.4:'mm'};
-const mk=(n,shape,w,h,d,x,y,z,color)=>({id:uid++,n,shape,w,h,d,x,y,z,rx:0,ry:0,rz:0,color:color||'#c9a36b',price:0,parent:null,joint:'Glue'});
+const mk=(n,shape,w,h,d,x,y,z,color)=>({id:uid++,n,shape,w,h,d,x,y,z,rx:0,ry:0,rz:0,color:color||'#c9a36b',price:0,parent:null,joint:'Glue',mat:'wood'});
 const link=a=>{a.slice(1).forEach(p=>p.parent=a[0].id);return a};
 const OAK='#c9a36b',WAL='#6b4a33',PINE='#e0c68e',CHE='#a8603c';
 const PRESETS={
@@ -119,10 +127,18 @@ const G=new T.Group();S.add(G);
 let az=.7,el=.45,dist=120,tgt=new T.Vector3(0,15,0);
 function place(){cam.position.set(tgt.x+dist*Math.cos(el)*Math.sin(az),tgt.y+dist*Math.sin(el),tgt.z+dist*Math.cos(el)*Math.cos(az));cam.lookAt(tgt);R.render(S,cam)}
 function fit(){const b=new T.Box3().setFromObject(G);if(b.isEmpty())return;const s=b.getSize(new T.Vector3());tgt.copy(b.getCenter(new T.Vector3()));dist=Math.max(s.x,s.y,s.z)*2.1+10}
+let spT=null;
+function spongeTex(){if(spT)return spT;const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,64,64);
+ for(let i=0;i<40;i++){x.fillStyle='rgba(0,0,0,.2)';x.beginPath();x.arc(Math.random()*64,Math.random()*64,1+Math.random()*3,0,7);x.fill()}
+ spT=new T.CanvasTexture(c);spT.wrapS=spT.wrapT=T.RepeatWrapping;return spT}
+function material(p,em){
+ if(p.mat==='glass')return new T.MeshPhongMaterial({color:p.color,transparent:true,opacity:.35,shininess:100,specular:0xffffff,depthWrite:false,emissive:em});
+ if(p.mat==='sponge')return new T.MeshLambertMaterial({color:p.color,map:spongeTex(),emissive:em});
+ return new T.MeshLambertMaterial({color:p.color,emissive:em})}
 function build(){
  while(G.children.length){const m=G.children.pop();m.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose()})}
  meshes=parts.map((p,i)=>{const g=SH[p.shape]();
-  const m=new T.Mesh(g,new T.MeshLambertMaterial({color:p.color,emissive:i===sel?0x1c3a5c:0x000000}));
+  const m=new T.Mesh(g,material(p,i===sel?0x1c3a5c:0x000000));
   m.scale.set(p.w,p.h,p.d);m.position.set(p.x,p.y+p.h/2,p.z);
   m.rotation.set(p.rx*Math.PI/180,p.ry*Math.PI/180,p.rz*Math.PI/180);
   m.add(new T.LineSegments(new T.EdgesGeometry(g,25),new T.LineBasicMaterial({color:i===sel?0x4da3ff:0x2a1d12})));
@@ -160,20 +176,68 @@ function joinTo(p,t,face,joint){
  for(let i=0;i<3;i++)d[i]=i===ax?(sg>0?B.max[k[i]]-A.min[k[i]]:B.min[k[i]]-A.max[k[i]]):(B.min[k[i]]+B.max[k[i]])/2-(A.min[k[i]]+A.max[k[i]])/2;
  moveBy(p,d[0],d[1],d[2]);p.parent=t.id;p.joint=joint;ui()}
 
+// ---- materials, undo, AI ----
+function setMat(p,m){if(!MATS.includes(m))return;const old=p.mat;p.mat=m;
+ if(m==='glass')p.color=GLASS;else if(m==='sponge')p.color=SPONGE;else if(old!=='wood')p.color=OAK}
+const snaps=[];
+function save(){snaps.push(JSON.stringify(parts));if(snaps.length>25)snaps.shift()}
+function removeParts(ids){let n=0;ids.forEach(id=>{const i=parts.findIndex(p=>p.id===id);if(i<0)return;const p=parts[i];parts.forEach(q=>{if(q.parent===p.id)q.parent=p.parent});parts.splice(i,1);n++});return n}
+const sz=(v,d)=>{v=+v;return isFinite(v)&&v>0?Math.min(v,500):d},ps=v=>isFinite(+v)?+v:0;
+function apply(ops){save();let n=0;
+ ops.forEach(o=>{
+  if(o.op==='delete')n+=removeParts((o.ids||[]).map(Number));
+  else if(o.op==='material')(o.ids||[]).forEach(id=>{const p=parts.find(q=>q.id===+id);if(p){setMat(p,o.mat);n++}});
+  else if(o.op==='add'){const p=mk(String(o.name||'New piece').slice(0,40),SH[o.shape]?o.shape:'Box',sz(o.w,8),sz(o.h,1),sz(o.d,8),ps(o.x),ps(o.y),ps(o.z));setMat(p,o.mat);parts.push(p);sel=parts.length-1;n++}});
+ if(!n)snaps.pop();
+ sel=Math.max(0,Math.min(sel,parts.length-1));ui();return n}
+function bounds(){const b=new T.Box3().setFromObject(G),s=b.getSize(new T.Vector3()),c=b.getCenter(new T.Vector3());return{b,s,c}}
+function addOp(m){const {b,s,c}=bounds(),e=b.isEmpty();
+ return m==='glass'?{op:'add',name:'Glass panel',mat:'glass',w:e?20:s.x,h:.25,d:e?20:s.z,x:e?0:c.x,y:e?0:b.max.y,z:e?0:c.z}
+  :{op:'add',name:'Sponge block',mat:'sponge',w:e?16:s.x*.6,h:3,d:e?16:s.z*.6,x:e?0:c.x,y:e?0:b.max.y,z:e?0:c.z}}
+function local(q){const s=q.toLowerCase(),ops=[],m=/glass/.test(s)?'glass':/sponge|foam|cushion/.test(s)?'sponge':null;
+ let ids=parts.filter(p=>s.includes(p.n.toLowerCase().replace(/\s*(copy|\d+)$/,''))).map(p=>p.id);
+ if(/\b(this|selected)\b/.test(s)&&parts[sel])ids=[parts[sel].id];
+ if(/\b(delete|remove|drop|erase)\b/.test(s)&&ids.length)ops.push({op:'delete',ids});
+ else if(/\b(make|turn|change|set|swap)\b/.test(s)&&m&&ids.length)ops.push({op:'material',ids,mat:m});
+ else if(/\b(add|insert|put|new)\b/.test(s)&&m)ops.push(addOp(m));
+ return {ops}}
+async function ask(){
+ const q=$('ai').value.trim(),st=$('ast');if(!q)return;
+ $('go').disabled=true;st.textContent='Thinking…';let r=null,used='ai';
+ try{
+  const sm=window.claude?await claude.use('sample'):null;if(!sm)throw 0;
+  const {b,s}=bounds(),list=parts.map(p=>({id:p.id,name:p.n,shape:p.shape,material:p.mat,w:+f(p.w),h:+f(p.h),d:+f(p.d),x:+f(p.x),y:+f(p.y),z:+f(p.z)}));
+  r=await sm.json(`You edit a 3D furniture design. All sizes and positions are in inches. Position x,y,z is the bottom centre of a piece, y is up, the floor is y=0. Materials: wood, glass, sponge (foam, for cushions and padding).
+Pieces: ${JSON.stringify(list)}
+Selected piece id: ${parts[sel]?parts[sel].id:'none'}. Overall size: ${f(s.x)} wide, ${f(s.y)} tall, ${f(s.z)} deep; top of design at y=${f(b.max.y)}.
+Request: ${JSON.stringify(q)}
+Reply with JSON only, no other text, in this shape: {"ops":[{"op":"delete","ids":[1]},{"op":"material","ids":[2],"mat":"glass"},{"op":"add","name":"Glass shelf","mat":"glass","shape":"Box","w":20,"h":0.25,"d":10,"x":0,"y":12,"z":0}],"say":"one short sentence"}
+Use only ids from the list. Use an empty ops list if the request is unclear or can’t be done, and explain in "say".`,{cache:false});
+  if(!r||!Array.isArray(r.ops))throw 0
+ }catch(err){used='basic';r=local(q)}
+ const n=apply(r.ops),say=typeof r.say==='string'?r.say:'';
+ st.textContent=n?(say||`Done: ${n} change${n>1?'s':''}.`)+(used==='basic'?' (basic commands)':'')+' Undo is available.':(say||'I didn’t catch that. Try “remove the legs” or “add a glass top”.');
+ $('go').disabled=false}
+$('go').onclick=ask;$('ai').onkeydown=e=>{if(e.key==='Enter')ask()};
+$('ag').onclick=()=>{apply([addOp('glass')]);$('ast').textContent='Glass panel added on top. Move or resize it in the pieces panel.'};
+$('as').onclick=()=>{apply([addOp('sponge')]);$('ast').textContent='Sponge block added on top. Move or resize it in the pieces panel.'};
+$('undo').onclick=()=>{if(!snaps.length){$('ast').textContent='Nothing to undo.';return}parts=JSON.parse(snaps.pop());sel=0;ui();$('ast').textContent='Undone.'};
+
 // ---- UI ----
 function chips(){const c=$('chips');c.innerHTML='';parts.forEach((p,i)=>{const b=document.createElement('button');b.className='chip';b.innerHTML=`<span class="sw" style="background:${p.color}"></span>${esc(p.n)}${p.parent?' 🔗':''}`;b.setAttribute('aria-pressed',i===sel);b.onclick=()=>{sel=i;ui()};c.appendChild(b)})}
 const FIELDS=[['w','Width'],['h','Height'],['d','Depth'],['x','Pos X'],['y','Pos Y'],['z','Pos Z'],['rx','Tilt X °'],['ry','Turn Y °'],['rz','Tilt Z °']];
 function form(){const p=parts[sel],el=$('form');if(!p){el.innerHTML='<p class="note">No pieces yet. Add one to start.</p>';return}
  const o=parts.filter(q=>q!==p),par=parts.find(q=>q.id===p.parent);
- el.innerHTML=`<div class="two"><label>Name<input id="nm"></label><label>Shape<select id="shp">${Object.keys(SH).map(s=>`<option>${s}</option>`).join('')}</select></label><label>Colour<input type="color" id="col"></label></div>
+ el.innerHTML=`<div class="two"><label>Name<input id="nm"></label><label>Shape<select id="shp">${Object.keys(SH).map(s=>`<option>${s}</option>`).join('')}</select></label><label>Material<select id="mt"><option value="wood">Solid</option><option value="glass">Glass</option><option value="sponge">Sponge</option></select></label><label>Colour<input type="color" id="col"></label></div>
  <div class="dims" id="dims"></div>
  <h2 style="margin-top:12px">Join this piece</h2>
  <div class="two"><label>Attach to<select id="jt">${o.map(q=>`<option value="${q.id}">${esc(q.n)}</option>`).join('')}</select></label><label>On its<select id="jf">${FACES.map((x,i)=>`<option value="${i}">${x[0]}</option>`).join('')}</select></label><label>Joint<select id="jj">${JOINTS.map(j=>`<option>${j}</option>`).join('')}</select></label></div>
  <div class="row"><button class="p" id="join"${o.length?'':' disabled'}>Join</button><button id="unj"${par?'':' disabled'}>Unjoin</button></div>
  <p class="note" id="jst">${par?'Joined to '+esc(par.n)+' with '+p.joint.toLowerCase()+'.':'Not joined to anything.'}</p>`;
- $('nm').value=p.n;$('shp').value=p.shape;$('col').value=p.color;
+ $('nm').value=p.n;$('shp').value=p.shape;$('col').value=p.color;$('mt').value=p.mat;
  $('nm').oninput=e=>{p.n=e.target.value||'Piece';chips();cut()};
  $('shp').onchange=e=>{p.shape=e.target.value;build();cut()};
+ $('mt').onchange=e=>{setMat(p,e.target.value);ui()};
  $('col').oninput=e=>{p.color=e.target.value;build();chips();cut()};
  const d=$('dims');
  FIELDS.forEach(([k,l])=>{const lb=document.createElement('label'),i=document.createElement('input');lb.textContent=l;i.type='number';i.step='any';i.value=f(k[0]==='r'?p[k]:p[k]*U);
@@ -185,7 +249,7 @@ function form(){const p=parts[sel],el=$('form');if(!p){el.innerHTML='<p class="n
  $('unj').onclick=()=>{p.parent=null;ui()}}
 function cut(){
  let h='<tr><th>Piece</th><th>Shape</th><th>W × H × D ('+UN[U]+')</th><th>Price ($)</th></tr>';
- parts.forEach((p,i)=>{h+=`<tr data-i="${i}" class="${i===sel?'on':''}"><td><span class="sw" style="background:${p.color}"></span>${esc(p.n)}</td><td>${p.shape}</td><td>${f(p.w*U)} × ${f(p.h*U)} × ${f(p.d*U)}</td><td><input type="number" class="pr" data-i="${i}" min="0" step="0.01" placeholder="0.00" value="${p.price||''}" aria-label="Price of ${esc(p.n)}"></td></tr>`});
+ parts.forEach((p,i)=>{h+=`<tr data-i="${i}" class="${i===sel?'on':''}"><td><span class="sw" style="background:${p.color}"></span>${esc(p.n)}</td><td>${p.shape}${p.mat!=='wood'?' ('+p.mat+')':''}</td><td>${f(p.w*U)} × ${f(p.h*U)} × ${f(p.d*U)}</td><td><input type="number" class="pr" data-i="${i}" min="0" step="0.01" placeholder="0.00" value="${p.price||''}" aria-label="Price of ${esc(p.n)}"></td></tr>`});
  $('cut').innerHTML=h;sum()}
 function sum(){const s=parts.reduce((a,p)=>a+(p.price||0),0),o=parseFloat($('oth').value)||0,$$=v=>'$'+v.toFixed(2);
  const r=(a,b)=>`<div class="tot"><span>${a}</span><span>${b}</span></div>`;
@@ -194,10 +258,10 @@ $('cut').onclick=e=>{const tr=e.target.closest('tr[data-i]');if(tr&&e.target.tag
 $('cut').oninput=e=>{if(e.target.classList.contains('pr')){parts[+e.target.dataset.i].price=Math.max(0,parseFloat(e.target.value)||0);sum()}};
 $('oth').oninput=sum;
 function ui(){chips();form();build();cut()}
-$('preset').onchange=e=>{parts=PRESETS[e.target.value]();sel=0;ui();fit();place()};
+$('preset').onchange=e=>{snaps.length=0;parts=PRESETS[e.target.value]();sel=0;ui();fit();place()};
 $('add').onclick=()=>{parts.push(mk('Piece '+(parts.length+1),$('newshape').value,8,8,8,0,0,0));sel=parts.length-1;ui()};
 $('dup').onclick=()=>{const p=parts[sel];if(!p)return;const c=Object.assign({},p,{id:uid++,n:p.n+' copy',x:p.x+3});parts.push(c);sel=parts.length-1;ui()};
-$('del').onclick=()=>{const p=parts[sel];if(!p)return;parts.forEach(q=>{if(q.parent===p.id)q.parent=p.parent});parts.splice(sel,1);sel=Math.max(0,sel-1);ui()};
+$('del').onclick=()=>{const p=parts[sel];if(!p)return;save();removeParts([p.id]);sel=Math.max(0,sel-1);ui()};
 function overall(){const b=new T.Box3().setFromObject(G),s=b.getSize(new T.Vector3()),host=$('overall');host.innerHTML='';
  [['Overall width',0],['Overall height',1],['Overall depth',2]].forEach(([l,i])=>{const lb=document.createElement('label'),inp=document.createElement('input'),k='xyz'[i];
   lb.textContent=l;inp.type='number';inp.step='any';inp.min='0.1';inp.value=f(s[k]*U);
